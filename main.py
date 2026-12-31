@@ -44,6 +44,13 @@ ANCHO_VISTA, ALTO_VISTA = 320, 240
 
 TECLA_PAUSA = 0xA3   # Ctrl derecho
 
+ARRIBA_DESDE_PX = 250  # distancia desde el borde superior
+ARRIBA_HASTA_PX = 325
+ABAJO_DESDE_PX = 75   # distancia desde el borde inferior
+ABAJO_HASTA_PX = 150
+VELOCIDAD_SCROLL = 120   # un "diente" de rueda en Windows
+INTERVALO_SCROLL = 0.25  # segundos entre scrolls
+
 def abrir_camara():
     camara = cv2.VideoCapture(0)
     if not camara.isOpened():
@@ -266,12 +273,48 @@ def revisar_pausa(activo, estaba_apretada):
         activo = not activo
     return activo, apretada
 
+def direccion_scroll(posicion, alto_pantalla):
+    if posicion is None:
+        return 0
+    y = posicion[1]
+    distancia_abajo = alto_pantalla - y
+    if ARRIBA_DESDE_PX <= y < ARRIBA_HASTA_PX:
+        return 1    # arriba
+    if ABAJO_DESDE_PX <= distancia_abajo < ABAJO_HASTA_PX:
+        return -1   # abajo
+    return 0
+
+def dibujar_aviso_scroll(cuadro, direccion):
+    if direccion == 1:
+        escribir_texto(cuadro, "SCROLL ARRIBA", y=120, color=AMARILLO)
+    elif direccion == -1:
+        escribir_texto(cuadro, "SCROLL ABAJO", y=120, color=AMARILLO)
+
+def crear_estado_scroll():
+    return {"ultimo": float("-inf")}  # así el primer scroll es inmediato
+
+def gestionar_scroll(estado, direccion, activo, ahora):
+    if direccion == 0 or ahora - estado["ultimo"] < INTERVALO_SCROLL:
+        return activo
+    try:
+        pyautogui.scroll(direccion * VELOCIDAD_SCROLL)
+    except pyautogui.FailSafeException:
+        return False  # igual que en el clic: se pausa
+    estado["ultimo"] = ahora
+    return activo
+
+def posicion_para_dwell(posicion, direccion):
+    if direccion != 0:
+        return None  # en zona de scroll no se hace clic
+    return posicion
+
 def ejecutar_bucle(camara, detector, overlay):
     tam_pantalla = pyautogui.size()
     activo = False
     posicion = None
     pausa_apretada = False
     dwell = crear_estado_dwell()
+    scroll = crear_estado_scroll()
 
     while True:
         cuadro = leer_cuadro_espejo(camara)
@@ -280,8 +323,11 @@ def ejecutar_bucle(camara, detector, overlay):
         nariz = detectar_nariz(detector, cuadro)
         activo, pausa_apretada = revisar_pausa(activo, pausa_apretada)
         activo, posicion = controlar_cursor(nariz, activo, posicion, tam_pantalla)
+        direccion = direccion_scroll(posicion, tam_pantalla[1])  # [1] = alto
         ahora = time.monotonic()
-        activo, progreso = gestionar_dwell(dwell, posicion, activo, ahora)
+        activo = gestionar_scroll(scroll, direccion, activo, ahora)
+        posicion_dwell = posicion_para_dwell(posicion, direccion)
+        activo, progreso = gestionar_dwell(dwell, posicion_dwell, activo, ahora)
         actualizar_overlay(overlay, progreso, activo)
 
         vista = achicar_cuadro(cuadro)
@@ -289,6 +335,7 @@ def ejecutar_bucle(camara, detector, overlay):
         dibujar_nariz(vista, nariz)
         dibujar_estado(vista, activo)
         dibujar_aviso_clic(vista, dwell["ultimo_clic"], ahora)
+        dibujar_aviso_scroll(vista, direccion)
         cv2.imshow(VENTANA, vista)
 
         if debe_salir(leer_tecla()):
