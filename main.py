@@ -114,9 +114,11 @@ def dibujar_nariz(cuadro, nariz):
 def leer_tecla():
     return cv2.waitKey(1) & 0xFF
 
+def ventana_cerrada():
+    return cv2.getWindowProperty(VENTANA, cv2.WND_PROP_VISIBLE) < 1
+
 def debe_salir(tecla):
-    cerrada = cv2.getWindowProperty(VENTANA, cv2.WND_PROP_VISIBLE) < 1
-    return tecla == TECLA_ESC or cerrada
+    return tecla == TECLA_ESC or ventana_cerrada()
 
 def limitar(valor, minimo, maximo):
     return max(minimo, min(valor, maximo))
@@ -329,6 +331,8 @@ def ejecutar_bucle(camara, detector, overlay):
         posicion_dwell = posicion_para_dwell(posicion, direccion)
         activo, progreso = gestionar_dwell(dwell, posicion_dwell, activo, ahora)
         actualizar_overlay(overlay, progreso, activo)
+        if ventana_cerrada():   # tkinter pudo haber procesado la X
+            break
 
         vista = achicar_cuadro(cuadro)
         dibujar_zona(vista)

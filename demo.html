@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Medical Appointment Request</title>
+<style>
+  :root { --ink:#12323a; --teal:#0b6e75; --mint:#e3f4ef; --bg:#f4f9fb; --line:#9dbcc4; --err:#a3231f; --safe:18vh; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:20px/1.5 "Segoe UI", system-ui, sans-serif; color:var(--ink); background:var(--bg); padding-bottom:var(--safe); }
+  header { background:var(--teal); color:#fff; padding:36px 24px; }
+  header div, main { max-width:860px; margin:0 auto; }
+  h1 { margin:0; font-size:38px; line-height:1.2; }
+  main { padding:24px; }
+  section { background:#fff; border:2px solid #d3e5e9; border-radius:16px; padding:32px; margin-bottom:56px; }
+  h2 { margin:0 0 20px; font-size:28px; }
+  input[type=text] { width:100%; height:88px; padding:0 24px; font:inherit; font-size:30px; border:3px solid var(--line); border-radius:14px; }
+  input:focus { outline:5px solid #7fd0c4; border-color:var(--teal); }
+  .grid { display:grid; gap:24px; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); }
+  button { font:inherit; font-weight:600; color:var(--ink); background:#fff; border:3px solid var(--line); border-radius:14px; min-height:88px; padding:12px; cursor:pointer; }
+  button:hover { border-color:var(--teal); background:var(--mint); }
+  button[aria-pressed=true] { background:var(--teal); border-color:var(--teal); color:#fff; }
+  button[aria-pressed=true]::before { content:"✓ "; }
+  label.check { display:flex; gap:24px; align-items:center; padding:28px; border:3px solid var(--line); border-radius:14px; cursor:pointer; }
+  label.check:hover { background:var(--mint); }
+  label.check input { width:52px; height:52px; flex:none; accent-color:var(--teal); }
+  .primary { width:100%; min-height:110px; font-size:30px; background:var(--teal); border-color:var(--teal); color:#fff; }
+  .primary:hover { background:#084f55; }
+  #error { color:var(--err); font-weight:700; min-height:60px; }
+  dt { font-weight:700; margin-top:16px; }
+  dd { margin:0; font-size:26px; overflow-wrap:anywhere; }
+  #keyboard { position:fixed; left:0; right:0; bottom:var(--safe); background:#cfe3e8; border-top:4px solid var(--teal); padding:12px; max-height:62vh; overflow-y:auto; }
+  .row { display:flex; gap:10px; justify-content:center; max-width:1000px; margin:0 auto 10px; }
+  .row button { flex:1; min-height:clamp(48px, 9vh, 72px); padding:4px; font-size:26px; }
+  .row button.wide { flex:3; }
+  #keyboard.numeric .row { max-width:520px; }
+  #closed { position:fixed; inset:0; background:var(--bg); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:24px; z-index:5; text-align:center; padding:24px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+
+<header><div>
+  <h1>Medical Appointment Request</h1>
+  <p>Green Valley Health Center. Complete all the fields below.</p>
+</div></header>
+
+<main>
+  <div id="formView">
+    <section>
+      <h2><label for="name">Full Name</label></h2>
+      <input type="text" id="name" autocomplete="off" placeholder="Select to type your name">
+    </section>
+    <section>
+      <h2><label for="age">Age</label></h2>
+      <input type="text" id="age" inputmode="numeric" autocomplete="off" placeholder="Select to type your age">
+    </section>
+    <section>
+      <h2>Sex</h2>
+      <div class="grid" id="sexOptions"></div>
+    </section>
+    <section>
+      <h2>Available Appointment Dates</h2>
+      <div class="grid" id="dateOptions"></div>
+    </section>
+    <section>
+      <h2>Confirmation</h2>
+      <label class="check">
+        <input type="checkbox" id="consent">
+        <span>I confirm that the information provided is accurate and I consent to request this appointment.</span>
+      </label>
+    </section>
+    <p id="error" role="alert"></p>
+    <button class="primary" id="submit">Confirm Appointment</button>
+  </div>
+
+  <section id="doneView" hidden>
+    <h2>Appointment request confirmed</h2>
+    <p>This is a demo. No data was sent.</p>
+    <dl id="summary"></dl>
+    <button class="primary" id="again">Book Another Appointment</button>
+  </section>
+</main>
+
+<div id="keyboard" hidden></div>
+
+<div id="closed" hidden>
+  <h2>Session closed</h2>
+  <p>You can now close this tab.</p>
+  <button id="resume">Return to the form</button>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const state = { sex: "", date: "", field: null };
+
+/* ---------- OPCIONES (sexo y fechas) ----------
+   Lógica: cada grupo es una lista de textos y creamos un botón por texto.
+   "Selección única": al elegir uno, aria-pressed = (botón === elegido),
+   así queda true en uno solo y false en los demás. */
+function createOptions(containerId, key, options) {
+  options.forEach(text => {
+    const button = makeButton(text, () => selectOption(containerId, key, button));
+    button.setAttribute("aria-pressed", "false");
+    $(containerId).appendChild(button);
+  });
+}
+
+function makeButton(text, action) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = text;
+  button.addEventListener("click", action);
+  return button;
+}
+
+function selectOption(containerId, key, chosen) {
+  state[key] = chosen.textContent;
+  [...$(containerId).children].forEach(b => b.setAttribute("aria-pressed", b === chosen));
+  hideKeyboard();
+}
+
+/* ---------- TECLADO ----------
+   Lógica: el teclado es una lista de filas y cada fila una lista de teclas.
+   Para Full Name usamos letras; para Age, un teclado numérico de 3 columnas. */
+const LETTER_ROWS = [
+  [..."1234567890", "Hide"],
+  [..."QWERTYUIOP"],
+  [..."ASDFGHJKL"],
+  [..."ZXCVBNM", "Delete", "Space"]
+];
+const NUMBER_ROWS = [[..."123"], [..."456"], [..."789"], ["Delete", "0", "Hide"]];
+
+function buildKeyboard(rows) {
+  $("keyboard").replaceChildren(...rows.map(buildRow));
+}
+
+function buildRow(keys) {
+  const row = document.createElement("div");
+  row.className = "row";
+  keys.forEach(key => {
+    const button = makeButton(key, () => pressKey(key));
+    if (key === "Space") button.className = "wide";
+    button.addEventListener("mousedown", e => e.preventDefault()); // el campo no pierde el foco
+    row.appendChild(button);
+  });
+  return row;
+}
+
+function showKeyboard(field) {
+  state.field = field;
+  const numeric = field.id === "age";
+  buildKeyboard(numeric ? NUMBER_ROWS : LETTER_ROWS);
+  $("keyboard").classList.toggle("numeric", numeric);
+  $("keyboard").hidden = false;
+  field.focus({ preventScroll: true });
+  keepFieldVisible(field);
+}
+
+/* Matemática: el teclado tapa la parte de abajo de la pantalla.
+   1) Agregamos al final de la página un espacio igual a su altura.
+   2) "top" es la distancia del campo al borde superior. Queremos que sea 90 px,
+      así que desplazamos (top - 90) píxeles. */
+function keepFieldVisible(field) {
+  document.body.style.paddingBottom = (window.innerHeight - $("keyboard").getBoundingClientRect().top) + "px";
+  const top = field.getBoundingClientRect().top;
+  window.scrollBy({ top: top - 90, behavior: "smooth" });
+}
+
+function hideKeyboard() {
+  $("keyboard").hidden = true;
+  document.body.style.paddingBottom = ""; // vuelve a la franja libre del CSS
+  if (state.field) state.field.blur();
+  state.field = null;
+}
+
+function pressKey(key) {
+  if (key === "Hide") return hideKeyboard();
+  const field = state.field;
+  field.value = editText(field.value, key, field.id);
+}
+
+/* Lógica: recibe el texto actual y devuelve el nuevo.
+   Delete = todo menos el último carácter: slice(0, -1).
+   En el nombre, va mayúscula al inicio y después de un espacio. */
+function editText(text, key, fieldId) {
+  if (key === "Delete") return text.slice(0, -1);
+  if (fieldId === "age") return (text + key).slice(0, 3);
+  if (key === "Space") return text + " ";
+  const startsWord = text === "" || text.endsWith(" ");
+  return (text + (startsWord ? key : key.toLowerCase())).slice(0, 60);
+}
+
+/* ---------- VALIDACIÓN Y ENVÍO ----------
+   Lógica: revisamos en orden y devolvemos el primer problema.
+   La edad es válida si son solo dígitos y 0 <= edad <= 120. */
+function readForm() {
+  return {
+    "Full Name": $("name").value.trim(),
+    "Age": $("age").value.trim(),
+    "Sex": state.sex,
+    "Appointment": state.date
+  };
+}
+
+function findError(data) {
+  if (!data["Full Name"]) return ["name", "Please enter your full name."];
+  if (!/^\d+$/.test(data.Age) || Number(data.Age) > 120) return ["age", "Please enter an age from 0 to 120."];
+  if (!data.Sex) return ["sexOptions", "Please select an option for sex."];
+  if (!data.Appointment) return ["dateOptions", "Please select an appointment date."];
+  if (!$("consent").checked) return ["consent", "Please check the confirmation box."];
+  return null;
+}
+
+function submitForm() {
+  hideKeyboard();
+  const data = readForm();
+  const error = findError(data);
+  if (error) return showError(...error);
+  showSummary(data);
+}
+
+// El mensaje aparece junto al botón; no movemos la página, así se puede leer.
+function showError(targetId, message) {
+  $("error").textContent = message;
+}
+
+function showSummary(data) {
+  $("summary").replaceChildren();
+  Object.entries(data).forEach(([label, value]) => {
+    addSummaryLine("dt", label);
+    addSummaryLine("dd", value);
+  });
+  showView(true);
+}
+
+function addSummaryLine(tag, text) {
+  const element = document.createElement(tag);
+  element.textContent = text; // textContent: lo escrito nunca se interpreta como HTML
+  $("summary").appendChild(element);
+}
+
+function showView(done) {
+  $("formView").hidden = done;
+  $("doneView").hidden = !done;
+  window.scrollTo(0, 0);
+}
+
+function resetForm() {
+  $("name").value = "";
+  $("age").value = "";
+  $("consent").checked = false;
+  $("error").textContent = "";
+  state.sex = state.date = "";
+  document.querySelectorAll("[aria-pressed]").forEach(b => b.setAttribute("aria-pressed", "false"));
+  showView(false);
+}
+
+/* ---------- ESC: CIERRE SEGURO ----------
+   Lógica en dos niveles: si el teclado está abierto, ESC cierra el teclado.
+   Si no, cierra la sesión. Chrome no deja cerrar con código una pestaña
+   que abriste vos, por eso mostramos una pantalla de cierre. */
+function handleEscape(event) {
+  if (event.key !== "Escape") return;
+  if (!$("keyboard").hidden) return hideKeyboard();
+  $("closed").hidden = false;
+  window.close();
+}
+
+/* ---------- INICIO ---------- */
+function init() {
+  createOptions("sexOptions", "sex", ["Female", "Male", "Prefer not to say"]);
+  createOptions("dateOptions", "date", [
+    "Mon, Jan 4 - 09:00 AM", "Tue, Jan 5 - 11:30 AM", "Wed, Jan 6 - 02:00 PM",
+    "Thu, Jan 7 - 10:15 AM", "Fri, Jan 8 - 04:30 PM", "Mon, Jan 11 - 08:45 AM"
+  ]);
+  ["name", "age"].forEach(id => $(id).addEventListener("click", () => showKeyboard($(id))));
+  $("consent").addEventListener("change", hideKeyboard);
+  $("submit").addEventListener("click", submitForm);
+  $("again").addEventListener("click", resetForm);
+  $("resume").addEventListener("click", () => $("closed").hidden = true);
+  document.addEventListener("keydown", handleEscape);
+}
+
+init();
+</script>
+</body>
+</html>
